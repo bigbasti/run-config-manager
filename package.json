@@ -53,6 +53,16 @@
           "default": true,
           "description": "Automatically open the monitor view when a configuration is started with monitoring attached."
         },
+        "runConfigManager.networkMonitor.maskSensitiveData": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mask authorization, proxy-authorization, cookie, set-cookie, x-api-key and x-auth-token headers, and sensitive token, API key, password and secret query and form parameters."
+        },
+        "runConfigManager.networkMonitor.autoOpenView": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open the network monitor when network monitoring starts."
+        },
         "runConfigManager.docker.autoRelink": {
           "type": "boolean",
           "default": true,
@@ -158,6 +168,24 @@
         "command": "runConfig.openMonitor",
         "title": "Open Monitor View",
         "icon": "$(graph)"
+      },
+      {
+        "command": "runConfig.runNetworkMonitored",
+        "title": "Run with Network Monitor",
+        "category": "Run Config",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "runConfig.debugNetworkMonitored",
+        "title": "Debug with Network Monitor",
+        "category": "Run Config",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "runConfig.openNetworkMonitor",
+        "title": "Open Network Monitor",
+        "category": "Run Config",
+        "icon": "$(globe)"
       },
       {
         "command": "runConfig.fix",
@@ -411,22 +439,22 @@
       "view/item/context": [
         {
           "command": "runConfig.run",
-          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@1"
         },
         {
           "command": "runConfig.restart",
-          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@0"
         },
         {
           "command": "runConfig.stop",
-          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@1"
         },
         {
           "command": "runConfig.debug",
-          "when": "view == runConfigurations && viewItem =~ /^configIdle(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@2"
         },
         {
@@ -441,17 +469,17 @@
         },
         {
           "command": "runConfig.edit",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@3"
         },
         {
           "command": "runConfig.clone",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@4"
         },
         {
           "command": "runConfig.delete",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "inline@5"
         },
         {
@@ -471,142 +499,157 @@
         },
         {
           "command": "runConfig.run",
-          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "1_run@1"
         },
         {
           "command": "runConfig.debug",
-          "when": "view == runConfigurations && viewItem =~ /^configIdle(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "1_run@2"
         },
         {
           "command": "runConfig.stop",
-          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "1_run@3"
         },
         {
           "command": "runConfig.restart",
-          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configRunning(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "1_run@4"
         },
         {
           "command": "runConfig.runMonitored",
-          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?:(maven|gradle|npm)(:grouped)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?:(maven|gradle|npm)(:springboot)?(:grouped)?$/",
           "group": "1_run@5"
         },
         {
           "command": "runConfig.debugMonitored",
-          "when": "view == runConfigurations && viewItem =~ /^configIdle:(maven|gradle|npm)(:grouped)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle:(maven|gradle|npm)(:springboot)?(:grouped)?$/",
           "group": "1_run@6"
         },
         {
           "command": "runConfig.openMonitor",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?:monitored$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?:monitored(:netmon)?$/",
           "group": "1_run@7"
         },
         {
+          "command": "runConfig.runNetworkMonitored",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(NoDebug)?(:(maven|gradle))?:springboot(:grouped)?$/",
+          "group": "1_run@8"
+        },
+        {
+          "command": "runConfig.debugNetworkMonitored",
+          "when": "view == runConfigurations && viewItem =~ /^configIdle(:(maven|gradle))?:springboot(:grouped)?$/",
+          "group": "1_run@9"
+        },
+        {
+          "command": "runConfig.openNetworkMonitor",
+          "when": "view == runConfigurations && viewItem =~ /^config.*:netmon$/",
+          "group": "1_run@10"
+        },
+        {
           "command": "runConfig.buildAction.maven.clean",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:maven(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:maven(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@1"
         },
         {
           "command": "runConfig.buildAction.maven.build",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:maven(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:maven(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@2"
         },
         {
           "command": "runConfig.buildAction.maven.test",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:maven(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:maven(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@3"
         },
         {
           "command": "runConfig.buildAction.gradle.clean",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:gradle(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:gradle(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@1"
         },
         {
           "command": "runConfig.buildAction.gradle.build",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:gradle(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:gradle(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@2"
         },
         {
           "command": "runConfig.buildAction.gradle.test",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:gradle(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:gradle(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@3"
         },
         {
           "command": "runConfig.npmAction.install",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:npm(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:npm(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@1"
         },
         {
           "command": "runConfig.npmAction.update",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:npm(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:npm(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@2"
         },
         {
           "command": "runConfig.npmAction.prune",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:npm(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:npm(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@3"
         },
         {
           "command": "runConfig.pythonAction.installEditable",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@1"
         },
         {
           "command": "runConfig.pythonAction.installRequirements",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@2"
         },
         {
           "command": "runConfig.pythonAction.upgrade",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@3"
         },
         {
           "command": "runConfig.pythonAction.freeze",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@4"
         },
         {
           "command": "runConfig.pythonAction.list",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:python(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@5"
         },
         {
           "command": "runConfig.goAction.modTidy",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@1"
         },
         {
           "command": "runConfig.goAction.modDownload",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@2"
         },
         {
           "command": "runConfig.goAction.build",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@3"
         },
         {
           "command": "runConfig.goAction.test",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?:go(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "2_build@4"
         },
         {
           "command": "runConfig.edit",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "3_edit@1"
         },
         {
           "command": "runConfig.clone",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "3_edit@2"
         },
         {
           "command": "runConfig.delete",
-          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^config(Idle|Running|Invalid)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$/",
           "group": "3_edit@3"
         },
         {
@@ -641,12 +684,12 @@
         },
         {
           "command": "runConfig.addToGroup",
-          "when": "view == runConfigurations && viewItem =~ /^(config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?|docker(Idle|Running))(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^(config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?|docker(Idle|Running))(:monitored)?(:netmon)?$/",
           "group": "4_group@1"
         },
         {
           "command": "runConfig.removeFromGroup",
-          "when": "view == runConfigurations && viewItem =~ /^(config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?|docker(Idle|Running)):grouped(:monitored)?$/",
+          "when": "view == runConfigurations && viewItem =~ /^(config(Idle|Running)(NoDebug)?(:(maven|gradle|npm|python|go))?(:springboot)?|docker(Idle|Running)):grouped(:monitored)?(:netmon)?$/",
           "group": "4_group@1"
         },
         {
@@ -766,11 +809,14 @@
     "clean": "rimraf out media/webview",
     "build:extension": "node esbuild.config.mjs",
     "build:webview": "vite build",
+    "build:network-agent": "node -e \"const cp=require('child_process');const fs=require('fs');const mvn=process.env.MVN||'mvn';cp.execFileSync(mvn,['-q','package'],{cwd:'network-agent',stdio:'inherit'});fs.copyFileSync('network-agent/target/rcm-network-agent.jar','media/agent/rcm-network-agent.jar')\"",
     "build": "npm run clean && npm run build:webview && npm run build:extension",
     "watch:extension": "node esbuild.config.mjs --watch",
     "watch:webview": "vite build --watch",
     "watch": "npm-run-all --parallel watch:extension watch:webview",
     "test": "jest",
+    "test:agent-it": "node scripts/netmon-it.mjs",
+    "test:netmon-e2e": "RCM_NETMON_E2E=1 jest test/netmon.e2e.test.ts",
     "typecheck": "tsc -p tsconfig.extension.json --noEmit && tsc -p tsconfig.webview.json --noEmit",
     "gen:icons": "node scripts/generate-icons.mjs",
     "package": "npm run build && vsce package --no-dependencies"

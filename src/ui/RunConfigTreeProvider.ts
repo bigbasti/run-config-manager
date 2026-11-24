@@ -10,6 +10,7 @@ import type { DependencyOrchestrator, OrchestrationStatus } from '../services/De
 import type { NativeRunnerService } from '../services/NativeRunnerService';
 import type { MonitoringService } from '../services/MonitoringService';
 import type { NodeMonitoringService, NodeMonitoringState } from '../services/NodeMonitoringService';
+import type { NetworkMonitoringService } from '../services/NetworkMonitoringService';
 import { parseDependencyRef, rcmRef } from '../services/dependencyCandidates';
 import { resolveBuildContext, resolveNpmContext, resolvePythonContext, resolveGoContext } from '../services/buildActions';
 import { buildCommandPreview } from '../shared/buildCommandPreview';
@@ -86,6 +87,7 @@ export class RunConfigTreeProvider implements vscode.TreeDataProvider<Node>, vsc
     // tests can construct the provider without a workspace state mock.
     private readonly collapseState?: CollapseStateStore,
     private readonly nodeMonitoring?: NodeMonitoringService,
+    private readonly networkMonitoring?: NetworkMonitoringService,
   ) {
     store.onChange(() => this.refresh());
     exec.onRunningChanged(() => this.refresh());
@@ -100,6 +102,7 @@ export class RunConfigTreeProvider implements vscode.TreeDataProvider<Node>, vsc
     if (nodeMonitoring) {
       nodeMonitoring.onChanged(() => this.refresh());
     }
+    networkMonitoring?.onChanged(() => this.refresh());
   }
 
   refresh(): void {
@@ -375,6 +378,7 @@ export class RunConfigTreeProvider implements vscode.TreeDataProvider<Node>, vsc
     //                    (context menu lights up tool-specific actions)
     //   - `:grouped` when the config belongs to a user group — toggles
     //     the Add-to-Group / Remove-from-Group menu entries.
+    //   - `:springboot` identifies Spring Boot; `:netmon` identifies network monitoring.
     const baseContextValue = (preparing || running)
       ? debuggable ? 'configRunning' : 'configRunningNoDebug'
       : debuggable ? 'configIdle' : 'configIdleNoDebug';
@@ -396,10 +400,10 @@ export class RunConfigTreeProvider implements vscode.TreeDataProvider<Node>, vsc
 
     const monState = this.monitoring?.state(n.config.id);
     const monitoredSuffix = (monState || nodeState) ? ':monitored' : '';
-    // contextValue shape unchanged — no new :monitorable token (the npm
-    // monitoring menus are gated on :npm, see package.json). openMonitor
-    // already includes npm in its alternation, so :monitored alone lights it up.
-    item.contextValue = `${baseContextValue}${toolSuffix}${groupSuffix}${monitoredSuffix}`;
+    const networkState = this.networkMonitoring?.state(n.config.id);
+    const typeSuffix = n.config.type === 'spring-boot' ? ':springboot' : '';
+    const networkSuffix = networkState ? ':netmon' : '';
+    item.contextValue = `${baseContextValue}${toolSuffix}${typeSuffix}${groupSuffix}${monitoredSuffix}${networkSuffix}`;
     // When monitoring is active, surface a live heap/CPU summary in the
     // row description. Updates each metric tick (1 s) via the onChanged
     // subscription wired in the constructor.
@@ -411,6 +415,10 @@ export class RunConfigTreeProvider implements vscode.TreeDataProvider<Node>, vsc
     } else if (nodeExtras.description) {
       // Node monitoring description: RSS + CPU text, no sparkline.
       item.description = `${item.description ? `${item.description}  ` : ''}${nodeExtras.description}`;
+    }
+    if (networkState) {
+      const errors = networkState.errorCount > 0 ? `, ${networkState.errorCount} err` : '';
+      item.description = `${item.description ? `${item.description}  ` : ''}⇅ ${networkState.exchangeCount} req${errors}`;
     }
     // Click behavior: running/preparing configs reveal the task terminal;
     // idle configs open the editor. The inline Edit button always opens the

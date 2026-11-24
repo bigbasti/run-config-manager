@@ -41,6 +41,8 @@ const COLORED_LOG_PATTERN = "%clr(%d{yyyy-MM-dd\\'T\\'HH:mm:ss.SSS}){faint} %cl
 import { splitArgs } from '../npm/splitArgs';
 import { dependsOnField, envFilesField, closeTerminalOnExitField } from '../sharedFields';
 import { buildMonitorJvmArgs } from '../../services/monitoring/buildMonitorJvmArgs';
+import { buildNetworkAgentArg, groovySingleQuoted, quoteForMavenJvmArguments, quoteForSplitArgs } from '../../services/networkMonitoring/buildNetworkAgentArg';
+import type { PrepareContext } from '../RuntimeAdapter';
 
 export class SpringBootAdapter implements RuntimeAdapter {
   readonly type = 'spring-boot' as const;
@@ -592,7 +594,7 @@ export class SpringBootAdapter implements RuntimeAdapter {
   async prepareLaunch(
     cfg: RunConfig,
     folder: vscode.WorkspaceFolder,
-    ctx: { debug: boolean; debugPort?: number; monitor?: boolean; monitorPort?: number },
+    ctx: PrepareContext,
   ): Promise<{ env?: Record<string, string>; extraArgs?: string[]; cfg?: RunConfig }> {
     if (cfg.type !== 'spring-boot') return {};
     const env: Record<string, string> = {};
@@ -607,6 +609,8 @@ export class SpringBootAdapter implements RuntimeAdapter {
     const monitorArgs: string[] = ctx.monitor && ctx.monitorPort
       ? buildMonitorJvmArgs(ctx.monitorPort)
       : [];
+    // Never use JAVA_TOOL_OPTIONS or MAVEN_OPTS for the agent: see LLM_ONBOARDING tricky spot #1.
+    const agentArg = ctx.networkAgent ? buildNetworkAgentArg(ctx.networkAgent) : undefined;
     // JAVA_HOME steers which JDK Gradle / Maven use for compilation + forked
     // JVMs. Without this, `./gradlew bootRun` uses whatever JDK happened to
     // be on VS Code's PATH — typically too old for projects targeting
@@ -666,12 +670,12 @@ export class SpringBootAdapter implements RuntimeAdapter {
     let extraArgs: string[] | undefined;
     const needsGradleInitScript =
       cfg.typeOptions.launchMode === 'gradle' &&
-      (ctx.debug || (monitorArgs.length > 0 && ctx.monitor));
+      (ctx.debug || monitorArgs.length > 0 || !!agentArg);
     if (needsGradleInitScript) {
       const debugPort = ctx.debug
         ? (ctx.debugPort ?? cfg.typeOptions.debugPort ?? 5005)
         : undefined;
-      const initScriptPath = await writeBootRunInitScript(debugPort, monitorArgs);
+      const initScriptPath = await writeBootRunInitScript(debugPort, monitorArgs, agentArg);
       // `--init-script` is gradle's "run this file before settling
       // configuration"; we leave the user's own gradle setup alone.
       extraArgs = ['--init-script', initScriptPath];
@@ -731,14 +735,15 @@ export class SpringBootAdapter implements RuntimeAdapter {
     //   - gradle:    handled by the init script above (NOT here).
     // Compose with any updatedCfg produced by the recompute-classpath branch.
     if (
-      monitorArgs.length &&
+      (monitorArgs.length || agentArg) &&
       (cfg.typeOptions.launchMode === 'java-main' || cfg.typeOptions.launchMode === 'maven')
     ) {
       const baseCfg = updatedCfg ?? cfg;
       const existingVm = (baseCfg.vmArgs ?? '').trim();
-      const composedVm = existingVm
-        ? `${existingVm} ${monitorArgs.join(' ')}`
-        : monitorArgs.join(' ');
+      const agentVm = agentArg
+        ? (cfg.typeOptions.launchMode === 'maven' ? quoteForMavenJvmArguments(agentArg) : quoteForSplitArgs(agentArg))
+        : '';
+      const composedVm = [existingVm, ...monitorArgs, agentVm].filter(Boolean).join(' ');
       updatedCfg = { ...baseCfg, vmArgs: composedVm };
     }
 
@@ -749,7 +754,7 @@ export class SpringBootAdapter implements RuntimeAdapter {
     };
   }
 
-  getDebugConfig(cfg: RunConfig, _folder: vscode.WorkspaceFolder): vscode.DebugConfiguration {
+  getDebugConfig(cfg: RunConfig, _folder: vscode.WorkspaceFolder, extra?: { networkAgentArg?: string }): vscode.DebugConfiguration {
     if (cfg.type !== 'spring-boot') {
       throw new Error('SpringBootAdapter received non-spring-boot config');
     }
@@ -766,9 +771,12 @@ export class SpringBootAdapter implements RuntimeAdapter {
       const vmArgs = (cfg.vmArgs ?? '').trim();
       const args = splitArgs(cfg.programArgs ?? '').join(' ');
       const profiles = to.profiles.trim();
-      const composedVmArgs = profiles
+      const profileVmArgs = profiles
         ? (vmArgs ? `${vmArgs} -Dspring.profiles.active=${profiles}` : `-Dspring.profiles.active=${profiles}`)
         : vmArgs;
+      const composedVmArgs = extra?.networkAgentArg
+        ? [profileVmArgs, `"${extra.networkAgentArg}"`].filter(Boolean).join(' ')
+        : profileVmArgs;
       return {
         type: 'java',
         request: 'launch',
@@ -885,19 +893,30 @@ function buildJavaMain(cfg: Extract<RunConfig, { type: 'spring-boot' }>) {
   const args: string[] = [];
 
   const vmArgs = splitArgs(cfg.vmArgs ?? '');
-  if (vmArgs.length) args.push(...vmArgs);
+  if (vmArgs.length) args.push(...vmArgs.map(quoteIfSpaced));
 
-  if (to.classpath.trim()) args.push('-cp', to.classpath.trim());
+  if (to.classpath.trim()) args.push('-cp', quoteIfSpaced(to.classpath.trim()));
 
   const profiles = to.profiles.trim();
-  if (profiles) args.push(`-Dspring.profiles.active=${profiles}`);
+  if (profiles) args.push(quoteIfSpaced(`-Dspring.profiles.active=${profiles}`));
 
-  args.push(to.mainClass);
+  args.push(quoteIfSpaced(to.mainClass));
 
   const programArgs = splitArgs(cfg.programArgs ?? '');
-  if (programArgs.length) args.push(...programArgs);
+  if (programArgs.length) args.push(...programArgs.map(quoteIfSpaced));
 
   return { command: javaBin, args };
+}
+
+// RunTerminal joins [command, ...args] with spaces and hands the line to
+// bash -c / cmd.exe /c, so an argv element containing whitespace (e.g. a
+// -javaagent jar under "C:\Users\John Doe\...") would be re-split by the
+// shell. Elements without whitespace stay untouched so $VAR expansion keeps
+// working as before.
+function quoteIfSpaced(s: string): string {
+  if (!/\s/.test(s)) return s;
+  if (os.platform() === 'win32') return `"${s.replace(/"/g, '\\"')}"`;
+  return shellQuote(s);
 }
 
 function shellQuote(s: string): string {
@@ -922,22 +941,20 @@ function shellQuote(s: string): string {
 async function writeBootRunInitScript(
   debugPort: number | undefined,
   monitorArgs: string[],
+  agentArg?: string,
 ): Promise<string> {
-  const tag = debugPort !== undefined ? `debug-${debugPort}` : 'monitor';
+  const tag = debugPort !== undefined ? `debug-${debugPort}` : monitorArgs.length ? 'monitor' : 'netmon';
   const file = nodePath.join(os.tmpdir(), `rcm-bootrun-${tag}-${Date.now()}.gradle`);
 
   const jvmArgLines: string[] = [];
+  if (agentArg) jvmArgLines.push(`      jvmArgs ${groovySingleQuoted(agentArg)}`);
   if (debugPort !== undefined) {
     jvmArgLines.push(
       `      jvmArgs '-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:${debugPort}'`,
     );
   }
   for (const arg of monitorArgs) {
-    // Single-quoted Groovy strings — escape any literal single quotes by
-    // closing/reopening, but the JMX flags from buildMonitorJvmArgs never
-    // contain quotes so this is defensive only.
-    const safe = arg.replace(/'/g, `\\'`);
-    jvmArgLines.push(`      jvmArgs '${safe}'`);
+    jvmArgLines.push(`      jvmArgs ${groovySingleQuoted(arg)}`);
   }
 
   // The script reaches into rootProject + every subproject's BootRun task

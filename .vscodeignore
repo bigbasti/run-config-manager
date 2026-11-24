@@ -1,5 +1,6 @@
 # Development tooling and AI assistant directories
 .opencode/
+.omo/
 .superpowers/
 .github/
 .vscode/
@@ -8,6 +9,7 @@
 src/
 webview/
 monitor-agent/
+network-agent/**
 
 # Test infrastructure
 test/

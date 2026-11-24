@@ -31,7 +31,9 @@ import { NativeRunnerTreeProvider } from './ui/NativeRunnerTreeProvider';
 import { EditorPanel } from './ui/EditorPanel';
 import { MonitoringService } from './services/MonitoringService';
 import { NodeMonitoringService } from './services/NodeMonitoringService';
+import { NetworkMonitoringService } from './services/NetworkMonitoringService';
 import { MonitorPanel } from './ui/MonitorPanel';
+import { NetworkMonitorPanel } from './ui/NetworkMonitorPanel';
 import { NativeRunnerService, type NativeLaunch, type NativeTask } from './services/NativeRunnerService';
 import { buildDependencyOptions, rcmRef } from './services/dependencyCandidates';
 import { DependencyOrchestrator } from './services/DependencyOrchestrator';
@@ -93,11 +95,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push({ dispose: () => monitoring.dispose() });
   const nodeMonitoring = new NodeMonitoringService(context.extensionUri);
   context.subscriptions.push({ dispose: () => nodeMonitoring.dispose() });
+  const networkMonitoring = new NetworkMonitoringService(context.extensionUri);
+  context.subscriptions.push(networkMonitoring);
   // Persisted run state for auto-reattach after a window / extension-host
   // reload. Lives in workspaceState so it survives the reload.
   const runState = new RunStateStore(context.workspaceState);
-  const exec = new ExecutionService(registry, monitoring, svc, runState, nodeMonitoring);
-  const dbg = new DebugService(registry, exec, nodeMonitoring);
+  const exec = new ExecutionService(registry, monitoring, svc, runState, nodeMonitoring, networkMonitoring);
+  const dbg = new DebugService(registry, exec, nodeMonitoring, networkMonitoring);
   const native = new NativeRunnerService();
   context.subscriptions.push({ dispose: () => native.dispose() });
 
@@ -121,7 +125,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
   }
   const collapseState = new CollapseStateStore(context.workspaceState);
-  const tree = new RunConfigTreeProvider(store, svc, exec, dbg, registry, context.extensionUri, docker, orchestrator, native, groups, monitoring, collapseState, nodeMonitoring);
+  const tree = new RunConfigTreeProvider(store, svc, exec, dbg, registry, context.extensionUri, docker, orchestrator, native, groups, monitoring, collapseState, nodeMonitoring, networkMonitoring);
   // Separate view for native launch.json / tasks.json — sibling to the
   // main Configurations view, like VARIABLES / BREAKPOINTS in Run & Debug.
   const nativeTree = new NativeRunnerTreeProvider(native);
@@ -212,6 +216,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   context.subscriptions.push(monitoring.onChanged(maybeAutoOpenMonitor));
   context.subscriptions.push(nodeMonitoring.onChanged(maybeAutoOpenMonitor));
+
+  const autoOpenedNetworks = new Set<string>();
+  context.subscriptions.push(networkMonitoring.onChanged(id => {
+    const enabled = vscode.workspace.getConfiguration('runConfigManager').get<boolean>('networkMonitor.autoOpenView', true);
+    const action = decideAutoOpen({ enabled, live: !!networkMonitoring.state(id), alreadyOpened: autoOpenedNetworks.has(id) });
+    if (action === 'clear') {
+      autoOpenedNetworks.delete(id);
+      return;
+    }
+    if (action === 'noop') return;
+    const ref = svc.getById(id);
+    if (!ref || !ref.valid) return;
+    autoOpenedNetworks.add(id);
+    NetworkMonitorPanel.open(ref.config, context.extensionUri, networkMonitoring);
+  }));
 
   // Docker configs go stale whenever a container is re-created with a new id.
   // The runner owns the repair logic (and its concurrency guards) so it stays
@@ -547,7 +566,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!resolved || resolved.kind !== 'config') return; // restart only applies to RCM configs
       const { config, folder } = resolved;
       log.info(`Restart: "${config.name}"`);
-      await restartConfig({ exec, dbg, monitoring }, config, folder);
+      await restartConfig({ exec, dbg, monitoring, networkMonitoring }, config, folder);
     }),
 
     vscode.commands.registerCommand('runConfig.debug', async (arg: any) => {
@@ -596,6 +615,38 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('runConfig.openMonitor', (arg: ConfigNodeArg) => {
       if (!arg || arg.kind !== 'config') return;
       MonitorPanel.open(arg.config, context.extensionUri, monitoring, nodeMonitoring);
+    }),
+    vscode.commands.registerCommand('runConfig.runNetworkMonitored', async (arg: ConfigNodeArg) => {
+      if (!arg || arg.kind !== 'config') return;
+      const folder = store.getFolder(arg.folderKey);
+      if (!folder) return;
+      if (arg.config.type !== 'spring-boot') {
+        vscode.window.showErrorMessage('Network monitoring is only available for Spring Boot configurations.');
+        return;
+      }
+      if (arg.config.dependsOn?.length) {
+        await orchestrator.run(arg.config, folder, { networkMonitor: true });
+      } else {
+        await exec.run(arg.config, folder, { networkMonitor: true });
+      }
+    }),
+    vscode.commands.registerCommand('runConfig.debugNetworkMonitored', async (arg: ConfigNodeArg) => {
+      if (!arg || arg.kind !== 'config') return;
+      const folder = store.getFolder(arg.folderKey);
+      if (!folder) return;
+      if (arg.config.type !== 'spring-boot') {
+        vscode.window.showErrorMessage('Network monitoring is only available for Spring Boot configurations.');
+        return;
+      }
+      if (arg.config.dependsOn?.length) {
+        await orchestrator.run(arg.config, folder, { debug: true, networkMonitor: true });
+      } else {
+        await dbg.debug(arg.config, folder, { networkMonitor: true });
+      }
+    }),
+    vscode.commands.registerCommand('runConfig.openNetworkMonitor', (arg: ConfigNodeArg) => {
+      if (!arg || arg.kind !== 'config') return;
+      NetworkMonitorPanel.open(arg.config, context.extensionUri, networkMonitoring);
     }),
 
     vscode.commands.registerCommand('runConfig.fix', async (arg: ConfigNodeArg) => {

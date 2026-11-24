@@ -18,6 +18,8 @@ import { loadEnvFiles } from './EnvFileLoader';
 import { runPythonInTerminal } from './runInTerminal';
 import { checkDependencies } from '../adapters/python/checkDependencies';
 import { MonitoringService } from './MonitoringService';
+import type { NetworkMonitoringService } from './NetworkMonitoringService';
+import type { NetworkAgentOptions } from './networkMonitoring/buildNetworkAgentArg';
 import { allocateFreePort } from './monitoring/freePort';
 import { scanPorts, killProcess, type PortEntry } from './PortScanner';
 import { resolveExpectedPorts } from './configPorts';
@@ -73,6 +75,7 @@ export interface RunOpts {
   // through prepareLaunch as monitorPort so JVM adapters add JMX flags.
   // After launch, MonitoringService.attach is called to spin up the agent.
   monitor?: boolean;
+  networkMonitor?: boolean;
 }
 
 // Quarkus dev mode (quarkus:dev / quarkusDev) compiles the project before
@@ -159,12 +162,17 @@ export class ExecutionService {
       expect(configId: string): void;
       detach(configId: string): void;
     },
+    private readonly networkMonitoring?: NetworkMonitoringService,
   ) {
     this.taskEndSub = vscode.tasks.onDidEndTask(e => this.handleEnd(e.execution));
   }
 
   isRunning(configId: string): boolean {
     return this.running.has(configId) || this.external.has(configId);
+  }
+
+  isNetworkMonitored(configId: string): boolean {
+    return !!this.networkMonitoring?.state(configId);
   }
 
   // True when the config is tracked as an external process reattached after a
@@ -459,9 +467,27 @@ export class ExecutionService {
     // JMX agent then binds it first, and the app fails to start with
     // "Port <N> already in use". Passing the known app port to
     // allocateFreePort() lets it retry until it gets a different one.
+    const networkMonitor = Boolean(opts?.networkMonitor && resolvedCfg.type === 'spring-boot');
+    if (opts?.networkMonitor && !networkMonitor) log.warn(`Network monitoring is not supported for ${cfg.type}`);
+    const monitor = Boolean(opts?.monitor && !networkMonitor);
+    if (networkMonitor && opts?.monitor) {
+      void vscode.window.showWarningMessage('Network monitoring and JVM monitoring cannot run together — starting with Network Monitor only.');
+    }
+    let networkAgent: NetworkAgentOptions | undefined;
+    if (networkMonitor && this.networkMonitoring) {
+      try {
+        const port = await this.networkMonitoring.listenPort();
+        const mask = vscode.workspace.getConfiguration('runConfigManager.networkMonitor').get<boolean>('maskSensitiveData', true);
+        networkAgent = { jarPath: this.networkMonitoring.agentPath, port, configId: cfg.id, mask };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log.warn(`Network monitor unavailable: ${message}`);
+        void vscode.window.showWarningMessage(`Network monitor unavailable: ${message}`);
+      }
+    }
     let monitorPort: number | undefined;
     let nodeAgentPath: string | undefined;
-    if (opts?.monitor) {
+    if (monitor) {
       if (resolvedCfg.type === 'npm' && this.nodeMonitoring) {
         // Node: the "port" is the extension's IPC server, not a port the app
         // binds. The in-process agent dials back to it.
@@ -498,6 +524,7 @@ export class ExecutionService {
           monitor: Boolean(monitorPort),
           monitorPort,
           nodeAgentPath,
+          networkAgent,
         });
         const envKeys = Object.keys(prepared.env ?? {});
         if (envKeys.length || prepared.cwd) {
@@ -726,6 +753,7 @@ export class ExecutionService {
     );
 
     try {
+      if (networkAgent) this.networkMonitoring?.expect(cfg.id);
       const execution = await vscode.tasks.executeTask(task);
       const entry: Entry = {
         execution,
@@ -833,6 +861,7 @@ export class ExecutionService {
 
       return execution;
     } catch (e) {
+      if (networkAgent) this.networkMonitoring?.detach(cfg.id);
       log.error(`Failed to start ${cfg.name}`, e);
       vscode.window.showErrorMessage(`Failed to start "${cfg.name}": ${(e as Error).message}`);
       return undefined;
@@ -1066,6 +1095,7 @@ export class ExecutionService {
       this.runState?.delete(configId);
       this.monitoring?.detach(configId);
       this.nodeMonitoring?.detach(configId);
+      this.networkMonitoring?.detach(configId);
       this.emitter.fire(configId);
       return;
     }
@@ -1102,6 +1132,7 @@ export class ExecutionService {
     // unknown ids.
     this.monitoring?.detach(configId);
     this.nodeMonitoring?.detach(configId);
+    this.networkMonitoring?.detach(configId);
     this.running.delete(configId);
     this.started.delete(configId);
     this.failed.delete(configId);
@@ -1120,6 +1151,7 @@ export class ExecutionService {
         // The JVM is gone; tear the monitoring agent down too.
         this.monitoring?.detach(id);
         this.nodeMonitoring?.detach(id);
+        this.networkMonitoring?.detach(id);
         this.running.delete(id);
         this.started.delete(id);
         this.failed.delete(id);
@@ -1153,6 +1185,7 @@ export class ExecutionService {
       if (entry.readyTimer) clearTimeout(entry.readyTimer);
       this.monitoring?.detach(id);
       this.nodeMonitoring?.detach(id);
+      this.networkMonitoring?.detach(id);
     }
     this.running.clear();
     this.external.clear();

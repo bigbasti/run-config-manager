@@ -63,6 +63,7 @@ src/
     NativeRunnerService.ts          # bridge to launch.json + tasks.json native entries
     HttpRequestRunner.ts            # invocation engine for http-request configs
     MonitoringService.ts            # JVM JMX agent lifecycle (sparkline + heap dump)
+    NetworkMonitoringService.ts     # loopback agent receiver and bounded exchange store
     PortScanner.ts                  # used by PortViewerPanel
     JdkInstallerService.ts          # cloud-icon JDK download
     MavenInstallerService.ts        # cloud-icon Maven download
@@ -93,6 +94,7 @@ src/
     RunConfigTreeProvider.ts        # the visual states + sparkline live here
     EditorPanel.ts                  # singleton webview host + message router
     MonitorPanel.ts                 # JVM monitoring webview host
+    NetworkMonitorPanel.ts          # network monitor webview host, HAR/cURL actions
     PortViewerPanel.ts              # workspace port scanner panel
     NativeRunnerTreeProvider.ts     # tree of launch.json + tasks.json entries
     NativeLaunchContentProvider.ts  # virtual document provider for native entries
@@ -113,15 +115,18 @@ media/
   webview/                          # built webview bundle (gitignored output of vite)
   agent/
     rcm-monitor.jar                 # bundled JMX monitoring agent (built from monitor-agent/)
+    rcm-network-agent.jar           # bundled in-process network agent
 monitor-agent/                      # Java + Maven source for rcm-monitor.jar
   pom.xml
   src/main/java/com/runconfig/monitor/Monitor.java
   README.md                         # build + wire format docs
+network-agent/                      # network agent source, tests and Boot fixtures
 webview/src/                        # React app that renders inside webview panels
   main.tsx                          # routes to App or MonitorView based on root data attrs
   App.tsx                           # editor top-level state machine
   ConfigForm.tsx                    # renders common + typeSpecific + advanced sections
   MonitorView.tsx                   # JVM monitor webview (chart + analytics + histogram)
+  network/                          # network list, detail, config and waterfall views
   HelpPanel.tsx                     # markdown-subset help renderer
   PortViewerPanel.tsx               # webview body for the port viewer
   BuildToolSettingsPanel.tsx        # global settings webview
@@ -264,11 +269,23 @@ A bundled Java agent (`media/agent/rcm-monitor.jar`, ~10 KB, source in `monitor-
 
 **CSP**: `MonitorPanel.html()` uses a per-load nonce on the bundle script tag; values flow to the webview via `data-*` attributes on `#root` (no inline script). Matches `EditorPanel`. Do NOT introduce `'unsafe-inline'`.
 
-**ContextValue suffix gotcha**: When `:monitored` is appended to a tree row's contextValue (e.g. `configRunning:gradle:grouped:monitored`), every existing `view/item/context` `when`-clause regex must tolerate `(:monitored)?` before the `$` anchor. When adding a new config type with its own tool suffix, add `|<suffix>` to every alternation `(maven|gradle|npm|python|go)` in `package.json` (15 patterns total as of v0.7.6). If you add a new menu entry on a config row, end your regex with `(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$`.
+**ContextValue suffix gotcha**: Tree suffix order is tool, `:springboot`, `:grouped`, `:monitored`, `:netmon`. Menu regexes must account for all applicable suffixes; the general tail is `(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$`. Add new tool suffixes to the alternation in `package.json`.
 
 **Rebuilding the agent jar**: `cd monitor-agent && mvn package -q && cp target/rcm-monitor.jar ../media/agent/rcm-monitor.jar`. The committed jar is what ships; rebuild only when `Monitor.java` changes.
 
 **Node (npm) monitoring** (2026-06-26): Separate, parallel stack to the JVM/JMX one (the JVM path is untouched). An in-process agent `media/agent/rcm-node-agent.cjs` (dependency-free, Node builtins only) is injected via `NODE_OPTIONS=--require` and streams NDJSON (`src/services/monitoring/NodeAgentMessage.ts`) over a localhost TCP socket the extension listens on. `NodeMonitoringService` owns the shared server + per-config ring buffer (mirrors `MonitoringService`'s API: `onChanged`/`state`/`detach`/`dispose`, plus `listenPort()`/`agentPath`/`expect()`/`saveHeapSnapshot()`). Routing: `ExecutionService.run` branches npm→nodeMonitoring (env injected by `NpmAdapter.prepareLaunch` via `buildNodeMonitorEnv`); npm debug-launch injects the same env in `DebugService.getDebugConfig` path. Menus gated on `:npm` (offered on ALL npm, no `:monitorable` token). Webview: `MonitorPanel` sends `data-runtime`; `main.tsx` renders `NodeMonitorView.tsx` (tabs: Memory / Event loop / Runtime — no Java metrics). Tree row shows `<rss> MB · <cpu>%` text (no sparkline). Multi-process: first-connection-wins by `RCM_MONITOR_ID`. The `.cjs` ships as-is (no build).
+
+## Network monitoring
+
+Spring Boot only: run/debug with network monitoring starts a loopback receiver in `NetworkMonitoringService`, injects `media/agent/rcm-network-agent.jar`, and routes agent NDJSON into the bounded snapshot store. `NetworkMonitorPanel` posts snapshots to `webview/src/network/` and handles HAR, cURL and clipboard actions. Network and JVM monitoring are mutually exclusive; no network data is exposed through MCP or reattached on reload.
+
+Contracts C-1..C-8: the premain appends its shaded jar to the bootstrap loader before reflectively starting the agent so advice is visible to application, fat-jar and devtools class loaders; agent arguments carry `port`, config `id`, and `mask`. The one-way protocol emits hello/start/end/body/config/stats records; sensitive headers and query/form parameters are masked by default, while JSON is not rewritten. Capture tees text bodies up to 262144 bytes without eager reads; binary and unsupported bodies are skipped. Instrumentation suppresses errors and uses a bounded nonblocking sender. Tree tokens `:springboot` and `:netmon` use the suffix order documented above. The store caps exchanges at 1000 and body text at 50 MiB, throttling notifications to 100 ms.
+
+Fork-only injection: Gradle uses a `bootRun.jvmArgs` init script with Groovy single-quote escaping; Maven uses `spring-boot.run.jvmArguments` with Plexus double-quote grouping; java-main run uses splitArgs-safe escaping and Java debug uses double-quoted vmArgs. Never use `JAVA_TOOL_OPTIONS` or `MAVEN_OPTS` for this agent: those also reach the build JVM. Rebuild with `MVN=/path/to/mvn npm run build:network-agent`; run `MVN=/path/to/mvn npm run test:agent-it` to build and exercise fixtures, then `npm run test:netmon-e2e` (POSIX only) for the socket-to-HAR pipeline.
+
+Panel traffic: list snapshots go through `toListSnapshot` (`src/shared/networkSnapshot.ts`), which strips body `text` and sets `textOmitted`; the detail pane fetches the full exchange with `net.getExchange` (reply `net.exchange`, echoing a revision from `webview/src/network/exchangeFetch.ts`). HAR, cURL, open-in-editor and row "Copy response body" read the full store extension-side. Snapshots are not posted while the panel is hidden; one is pushed on reveal. The receiver drops sockets with an unterminated line over 4 MiB or no `hello` within 5 s. The parser normalises missing `timeouts` keys to `null` (clients only know some of them).
+
+Known limitations: (a) bodies written during container ERROR/ASYNC re-dispatch (error-page JSON, `DeferredResult`/`Callable`) are not attached to the recorded exchange; status and headers are correct. (b) An `HttpURLConnection` call stays `pending` when the app swallows a 4xx/5xx `getInputStream` exception without reading `getErrorStream`, or reads only the status of a body-bearing response. (c) Spring Boot java-main args containing whitespace are shell-quoted (POSIX single quotes, double quotes on Windows) because `RunTerminal` joins argv with spaces.
 
 ## Recovery
 
@@ -284,7 +301,7 @@ A bundled Java agent (`media/agent/rcm-monitor.jar`, ~10 KB, source in `monitor-
 - `started` — green `pass-filled`. **When monitoring**, description appends sparkline + heap MB + CPU%.
 - else — **brand SVG** from `media/icons/` via `iconForConfig`. npm sub-types sniff `angular.json` / `vite.config` / `next.config` / `svelte.config` / dependencies / `ng serve` / `next dev` / `vite` / etc. Python sub-types similarly (django/flask/fastapi).
 
-Tree emits `runConfig.edit` on item click → single-click opens the editor. Tooltip uses `buildCommandPreview`. **`contextValue` shape**: `${baseContextValue}${toolSuffix}${groupSuffix}${monitoredSuffix}` — e.g. `configIdle:maven:grouped:monitored`. Tool suffixes: `:maven`, `:gradle` (JVM build tools), `:npm`, `:python`, `:go`. Menu when-clauses must tolerate the `:monitored` tail (see JVM monitoring section). When adding a new menu entry on a config row, end your regex with `(:(maven|gradle|npm|python|go))?(:grouped)?(:monitored)?$`.
+Tree emits `runConfig.edit` on item click → single-click opens the editor. Tooltip uses `buildCommandPreview`. **`contextValue` shape**: `${baseContextValue}${toolSuffix}${typeSuffix}${groupSuffix}${monitoredSuffix}${netmonSuffix}`. Tool suffixes: `:maven`, `:gradle`, `:npm`, `:python`, `:go`; Spring Boot adds `:springboot` and active network monitoring adds `:netmon`. General menu regex tail: `(:(maven|gradle|npm|python|go))?(:springboot)?(:grouped)?(:monitored)?(:netmon)?$`.
 
 **EditorPanel** — singleton webview. `retainContextWhenHidden: true`. Streaming detection runs inside `openForCreate`; each `StreamingPatch` produces a `schemaUpdate` + `configPatch` pair. Edit mode also runs streaming detection (so framework/Node detection refreshes on edit).
 

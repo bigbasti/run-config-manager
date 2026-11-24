@@ -159,6 +159,18 @@ Three tabs, all Node-native:
 
 Heap snapshots, Debug-with-Monitoring, and the live sidebar readout all work the same as the JVM experience; the data and labels are simply adapted to Node.
 
+### Network monitor (Spring Boot)
+
+Right-click a Spring Boot configuration and select **Run with Network Monitor** or **Debug with Network Monitor**. The Network view opens automatically; use **Open Network Monitor** from the running configuration to reopen it. The list captures inbound servlet and WebFlux requests and outbound RestTemplate, RestClient, WebClient, Apache HttpClient 4/5 classic, OkHttp, JDK HttpClient and HttpURLConnection exchanges. Select a request for details, filter or search the list, export HAR, or copy a request as cURL.
+
+Text bodies are captured up to 256 KB per body; binary bodies are skipped. By default sensitive headers and query/form parameters are masked inside the agent. Set `runConfigManager.networkMonitor.maskSensitiveData` to `false` to disable masking; JSON bodies are not redacted, so review captures and exports before sharing them. Set `runConfigManager.networkMonitor.autoOpenView` to `false` to stop the view opening automatically. The Network config tab shows detected Spring server/client timeout and pool settings, their sources, and network/proxy settings.
+
+Limitations: WebClient and WebFlux bodies are not captured; raw Reactor Netty and Apache HC5 async traffic outside WebClient are not captured; reactive calls are not correlated to inbound requests. JDK HttpClient request bodies are not captured. Network monitoring cannot be combined with JVM monitoring, and it does not reattach after a window reload.
+
+For development, run `npm run test:agent-it` first to build fixtures, then `npm run test:netmon-e2e` (POSIX shell only; on other platforms set `RCM_NETMON_E2E=1` before running `npx jest test/netmon.e2e.test.ts`). Set `MVN` to the Maven executable if it is not on PATH.
+
+<!-- screenshot: network monitor -->
+
 ### Dependency-aware build context
 
 Saved configs never assume defaults they can't prove. The "Port" field is populated from the actual project (reads `application-<profile>.properties` for Spring Boot, `quarkus.http.port` for Quarkus, `package.json` scripts or framework convention for npm) — and left blank when nothing could be determined, rather than guessing 8080. Re-runs fire when the profile changes, so picking `dev` fills in the port from `application-dev.properties`.

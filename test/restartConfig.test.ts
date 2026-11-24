@@ -26,6 +26,12 @@ function makeDeps(opts: { debugging: boolean; monitoring: boolean }) {
 }
 
 describe('restartConfig', () => {
+  test.each([false, true])('preserves network monitoring when debugging is %s', async debugging => {
+    const { exec, dbg } = makeDeps({ debugging, monitoring: false });
+    const networkMonitoring = { state: jest.fn(() => ({ configId: config.id, status: 'connecting', startTime: 0, exchangeCount: 0, errorCount: 0 })) };
+    await restartConfig({ exec, dbg, networkMonitoring, settleMs: 0 } as any, config, folder);
+    expect(debugging ? dbg.debug : exec.run).toHaveBeenCalledWith(config, folder, { networkMonitor: true });
+  });
   test('normal mode: stop, wait for shutdown, restart via exec.run with no opts', async () => {
     const { rec, exec, dbg } = makeDeps({ debugging: false, monitoring: false });
     await restartConfig({ exec, dbg, settleMs: 0 } as any, config, folder);

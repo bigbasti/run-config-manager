@@ -56,8 +56,10 @@ export const __watchers: Array<{
   del: EventEmitter<Uri>;
 }> = [];
 export const __resetWatchers = () => { __watchers.length = 0; };
+export const __networkMonitorConfiguration = new Map<string, unknown>();
 
 export const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 } as const;
+export const ViewColumn = { Beside: -2 } as const;
 
 class FsStubError extends Error {
   constructor(public code: string, msg: string) { super(msg); }
@@ -157,6 +159,9 @@ export const workspace = {
   workspaceFolders: [] as Array<{ uri: Uri; name: string; index: number }>,
   getWorkspaceFolder: (_: Uri) => undefined,
   getConfiguration: (section: string, scope?: { fsPath?: string }) => {
+    if (section === 'runConfigManager.networkMonitor') {
+      return { get: (key: string, defaultValue?: unknown) => __networkMonitorConfiguration.get(key) ?? defaultValue };
+    }
     const folderKey = scope?.fsPath;
     if (section === 'launch' && folderKey) {
       const entry = launchBySection.get(folderKey) ?? { configurations: [], compounds: [] };
@@ -171,6 +176,7 @@ export const workspace = {
     return { get: () => undefined };
   },
   registerTextDocumentContentProvider: jest.fn(() => ({ dispose: () => {} })),
+  openTextDocument: jest.fn(),
   createFileSystemWatcher: (pattern: any) => {
     const change = new EventEmitter<Uri>();
     const create = new EventEmitter<Uri>();
@@ -190,6 +196,9 @@ export const window = {
   showWarningMessage: jest.fn(),
   showInformationMessage: jest.fn(),
   showOpenDialog: jest.fn(),
+  showSaveDialog: jest.fn(),
+  showTextDocument: jest.fn(),
+  setStatusBarMessage: jest.fn(),
   showQuickPick: jest.fn(),
   showWorkspaceFolderPick: jest.fn(),
   createOutputChannel: (_name: string) => ({
@@ -204,6 +213,8 @@ export const window = {
   // stays valid for their dispose().
   onDidCloseTerminal: new EventEmitter<any>().event,
 };
+
+export const env = { clipboard: { writeText: jest.fn() } };
 
 export const commands = {
   registerCommand: jest.fn().mockReturnValue({ dispose: () => {} }),

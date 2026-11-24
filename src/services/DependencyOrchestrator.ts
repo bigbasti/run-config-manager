@@ -45,6 +45,7 @@ export interface OrchestrationSnapshot {
 export interface RootLaunchOpts {
   debug?: boolean;
   monitor?: boolean;
+  networkMonitor?: boolean;
 }
 
 // How long we wait for a dependency to report "running" before giving up.
@@ -382,10 +383,10 @@ export class DependencyOrchestrator {
     // "Debug with [monitoring]" routes through DebugService; plain Run
     // (with optional monitoring) routes through ExecutionService.
     if (opts?.debug) {
-      await this.dbg.debug(cfg, folder, { monitor: opts.monitor });
+      await this.dbg.debug(cfg, folder, { monitor: opts.monitor, ...(opts.networkMonitor ? { networkMonitor: true } : {}) });
       return;
     }
-    await this.exec.run(cfg, folder, { monitor: opts?.monitor });
+    await this.exec.run(cfg, folder, { monitor: opts?.monitor, ...(opts?.networkMonitor ? { networkMonitor: true } : {}) });
   }
 
   private async waitUntilRcmRunning(cfg: RunConfig): Promise<void> {

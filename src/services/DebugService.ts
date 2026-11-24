@@ -8,6 +8,7 @@ import { makeRunContext, resolveConfig } from '../utils/resolveVars';
 import { resolveProjectUri } from '../utils/paths';
 import { resolveJavaProjectName } from '../utils/javaProjectName';
 import { buildNodeMonitorEnv } from '../utils/nodeMonitorEnv';
+import { buildNetworkAgentArg } from './networkMonitoring/buildNetworkAgentArg';
 
 // Required for `type: 'java'` debug configurations. The Spring Boot adapter
 // needs this extension; npm uses the built-in `pwa-node` and doesn't.
@@ -31,6 +32,12 @@ export class DebugService {
       expect(configId: string): void;
       detach(configId: string): void;
     },
+    private readonly networkMonitoring?: {
+      listenPort(): Promise<number>;
+      readonly agentPath: string;
+      expect(configId: string): void;
+      detach(configId: string): void;
+    },
   ) {
     this.subs = [
       vscode.debug.onDidTerminateDebugSession(s => this.handleEnd(s.name)),
@@ -44,7 +51,7 @@ export class DebugService {
   async debug(
     cfg: RunConfig,
     folder: vscode.WorkspaceFolder,
-    opts?: { monitor?: boolean },
+    opts?: { monitor?: boolean; networkMonitor?: boolean },
   ): Promise<boolean> {
     if (this.running.has(cfg.id)) return false;
 
@@ -68,7 +75,7 @@ export class DebugService {
       log.warn(`Unresolved variable(s) in debug of "${cfg.name}": ${unresolved.join(', ')} (expanded to empty string)`);
     }
 
-    const conf = adapter.getDebugConfig(resolvedCfg, folder);
+    let conf = adapter.getDebugConfig(resolvedCfg, folder);
     log.debug(`getDebugConfig: type=${conf.type}, request=${conf.request}${conf.port ? `, port=${conf.port}` : ''}`);
 
     if (resolvedCfg.type === 'npm' && opts?.monitor && this.nodeMonitoring) {
@@ -123,6 +130,22 @@ export class DebugService {
     }
 
     // Launch-mode Java (java-main) or non-Java: startDebugging handles the JVM.
+    let networkExpected = false;
+    if (resolvedCfg.type === 'spring-boot' && opts?.networkMonitor && this.networkMonitoring) {
+      if (opts.monitor) void vscode.window.showWarningMessage('Network monitoring and JVM monitoring cannot run together — starting with Network Monitor only.');
+      try {
+        const port = await this.networkMonitoring.listenPort();
+        const mask = vscode.workspace.getConfiguration('runConfigManager.networkMonitor').get<boolean>('maskSensitiveData', true);
+        const networkAgentArg = buildNetworkAgentArg({ jarPath: this.networkMonitoring.agentPath, port, configId: cfg.id, mask });
+        conf = adapter.getDebugConfig(resolvedCfg, folder, { networkAgentArg });
+        this.networkMonitoring.expect(cfg.id);
+        networkExpected = true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log.warn(`Network monitor unavailable: ${message}`);
+        void vscode.window.showWarningMessage(`Network monitor unavailable: ${message}`);
+      }
+    }
     try {
       const started = await vscode.debug.startDebugging(folder, conf);
       if (started) {
@@ -130,8 +153,10 @@ export class DebugService {
         this.emitter.fire(cfg.id);
         log.info(`Debug started: ${cfg.name}`);
       }
+      if (!started && networkExpected) this.networkMonitoring?.detach(cfg.id);
       return started;
     } catch (e) {
+      if (networkExpected) this.networkMonitoring?.detach(cfg.id);
       log.error(`Debug failed for ${cfg.name}`, e);
       vscode.window.showErrorMessage(`Debug failed: ${(e as Error).message}`);
       return false;
@@ -152,7 +177,7 @@ export class DebugService {
     cfg: Extract<RunConfig, { type: 'spring-boot' }>,
     folder: vscode.WorkspaceFolder,
     attachConf: vscode.DebugConfiguration,
-    opts?: { monitor?: boolean },
+    opts?: { monitor?: boolean; networkMonitor?: boolean },
   ): Promise<boolean> {
     if (!this.exec) {
       vscode.window.showErrorMessage('Internal error: ExecutionService not wired into DebugService.');
@@ -175,7 +200,7 @@ export class DebugService {
     // Pass debug=true so prepareLaunch composes the JDWP flag for gradle.
     // Maven ignores this flag inside prepareLaunch (its JDWP flows via
     // vmArgs above); harmless to pass uniformly.
-    const execution = await this.exec.run(runCfg, folder, { debug: true, debugPort: port, monitor: opts?.monitor });
+    const execution = await this.exec.run(runCfg, folder, { debug: true, debugPort: port, monitor: opts?.monitor, networkMonitor: opts?.networkMonitor });
     if (!execution) return false;
 
     // Same wait-then-attach pattern as Tomcat/Java/Quarkus. Apache's
@@ -382,6 +407,7 @@ export class DebugService {
       if (name === sessionName) {
         this.running.delete(id);
         this.nodeMonitoring?.detach(id);
+        this.networkMonitoring?.detach(id);
         this.emitter.fire(id);
         // If the debug session ended but the build-tool task is still running
         // (attach-mode, user hit detach not stop), leave the task alone —

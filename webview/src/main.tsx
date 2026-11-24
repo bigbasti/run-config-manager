@@ -3,6 +3,7 @@ import './styles.css';
 import { App } from './App';
 import { MonitorView } from './MonitorView';
 import { NodeMonitorView } from './NodeMonitorView';
+import { NetworkMonitorView } from './network/NetworkMonitorView';
 
 const root = document.getElementById('root')!;
 
@@ -37,6 +38,8 @@ try {
         ? <NodeMonitorView configId={configId} configName={configName} />
         : <MonitorView configId={configId} configName={configName} ownPackage={ownPackage} />
     );
+  } else if (view === 'network') {
+    createRoot(root).render(<NetworkMonitorView configId={root.dataset.configId ?? ''} configName={root.dataset.configName ?? ''} />);
   } else {
     createRoot(root).render(<App />);
   }

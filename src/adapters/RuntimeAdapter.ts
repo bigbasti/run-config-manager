@@ -58,7 +58,7 @@ export interface RuntimeAdapter {
 
   // Only required when supportsDebug === true. Adapters that don't support
   // debug can omit this method.
-  getDebugConfig?(cfg: RunConfig, folder: vscode.WorkspaceFolder): DebugConfiguration;
+  getDebugConfig?(cfg: RunConfig, folder: vscode.WorkspaceFolder, extra?: { networkAgentArg?: string }): DebugConfiguration;
 }
 
 export interface PrepareContext {
@@ -77,6 +77,8 @@ export interface PrepareContext {
   // NEW — for Node monitoring: absolute path to the bundled in-process agent.
   // When present (npm + monitor), the npm adapter injects NODE_OPTIONS=--require.
   nodeAgentPath?: string;
+  // Only SpringBootAdapter consumes this forked-application JVM agent.
+  networkAgent?: { jarPath: string; port: number; configId: string; mask: boolean };
 }
 
 export interface PrepareResult {

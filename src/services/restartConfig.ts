@@ -3,6 +3,7 @@ import type { RunConfig } from '../shared/types';
 import type { ExecutionService } from './ExecutionService';
 import type { DebugService } from './DebugService';
 import type { MonitoringService } from './MonitoringService';
+import type { NetworkMonitoringService } from './NetworkMonitoringService';
 
 /**
  * Extra settle delay applied AFTER the old process has released its port(s),
@@ -16,6 +17,7 @@ export interface RestartDeps {
   exec: Pick<ExecutionService, 'stop' | 'run' | 'waitForShutdown'>;
   dbg: Pick<DebugService, 'isRunning' | 'stop' | 'debug'>;
   monitoring?: Pick<MonitoringService, 'state'>;
+  networkMonitoring?: Pick<NetworkMonitoringService, 'state'>;
   /** Settle margin after the port frees. Injectable so tests can pass 0. */
   settleMs?: number;
 }
@@ -44,6 +46,8 @@ export async function restartConfig(
 
   const wasDebugging = dbg.isRunning(config.id);
   const wasMonitoring = Boolean(monitoring?.state(config.id));
+  const wasNetworkMonitoring = Boolean(deps.networkMonitoring?.state(config.id));
+  const options = wasNetworkMonitoring ? { networkMonitor: true } : wasMonitoring ? { monitor: true } : undefined;
 
   if (wasDebugging) {
     await dbg.stop(config.id);
@@ -56,10 +60,8 @@ export async function restartConfig(
   await exec.waitForShutdown(config, folder, settleMs);
 
   if (wasDebugging) {
-    await dbg.debug(config, folder, wasMonitoring ? { monitor: true } : undefined);
-  } else if (wasMonitoring) {
-    await exec.run(config, folder, { monitor: true });
+    await dbg.debug(config, folder, options);
   } else {
-    await exec.run(config, folder, undefined);
+    await exec.run(config, folder, options);
   }
 }

@@ -92,6 +92,23 @@ describe('DependencyOrchestrator failed-run snapshot', () => {
   });
 });
 
+test.each([false, true])('network monitoring targets only root when debug is %s', async debugging => {
+  const folder = { uri: Uri.file('/ws'), name: 'ws', index: 0 } as any;
+  (workspace as any).workspaceFolders = [folder];
+  const root = custom('root', 'root', [{ ref: 'rcm:dep' }]);
+  const dep = custom('dep', 'dep');
+  const refs = [root, dep].map(config => ({ folderKey: '/ws', config, valid: true }));
+  const running = new Set<string>();
+  const exec = { isRunning: (id: string) => running.has(id), isStarted: (id: string) => running.has(id), run: jest.fn(async (cfg: RunConfig) => { running.add(cfg.id); }) };
+  const dbg = { isRunning: () => false, debug: jest.fn(async () => true) };
+  const svc = { getById: (id: string) => refs.find(ref => ref.config.id === id), list: () => refs };
+  const orch = new DependencyOrchestrator(svc as any, exec as any, dbg as any, {} as any, {} as any);
+  await orch.run(root, folder, { debug: debugging, networkMonitor: true });
+  expect(exec.run).toHaveBeenCalledWith(dep, folder, expect.not.objectContaining({ networkMonitor: true }));
+  expect(debugging ? dbg.debug : exec.run).toHaveBeenCalledWith(root, folder, expect.objectContaining({ networkMonitor: true }));
+  (workspace as any).workspaceFolders = [];
+});
+
 describe('DependencyOrchestrator.hasUnresolvedFailure', () => {
   beforeEach(() => {
     (workspace as any).workspaceFolders = [{ uri: Uri.file('/ws'), name: 'ws', index: 0 }];
