@@ -11,7 +11,7 @@ The Java 8-compatible in-process agent captures HTTP exchanges for the Spring Bo
 | Spring client | AbstractClientHttpRequest `execute` | RestTemplate / RestClient; nested clients suppressed |
 | WebClient | ExchangeFunction `exchange` | Bodies unsupported |
 | Apache | HttpClient 4 and 5 classic | Async HC5 outside WebClient unsupported |
-| OkHttp | RealCall 3/4 | OkHttp 3 reflective support is best-effort |
+| OkHttp | RealCall 3/4 | Response bodies are copied as the application reads them (never read ahead); recorded at EOF/close. OkHttp 3 reflective support is best-effort |
 | JDK | HttpClientImpl `send` / `sendAsync`; HttpURLConnection | JDK HttpClient request publishers are not captured |
 
 Raw Reactor Netty clients are not instrumented. Text bodies are limited to 262144 bytes; binary bodies are skipped. Header and query/form secret masking is enabled by default; JSON bodies are not redacted.

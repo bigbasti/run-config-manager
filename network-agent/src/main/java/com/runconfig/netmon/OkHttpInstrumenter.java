@@ -52,42 +52,51 @@ public final class OkHttpInstrumenter implements Instrumenter {
         return new State(id, requestBody);
     }
 
-    public static void finish(State state, Object response, Throwable error) {
-        if (state == null) return;
-        Object responseBody = ClientReflection.call(response, "body");
-        Object peek = ClientReflection.call(response, "peekBody", (long) BodyCapture.MAX_BODY);
-        Object bytes = ClientReflection.call(peek, "bytes");
-        Body body = null;
-        if (bytes instanceof byte[]) {
-            BodyCapture capture = new BodyCapture();
-            capture.write((byte[]) bytes);
-            String contentType = ClientReflection.text(ClientReflection.call(responseBody, "contentType"));
-            Body observed = capture.toBody(contentType, null);
-            long length = ClientReflection.length(ClientReflection.call(responseBody, "contentLength"));
-            body = new Body(contentType, length < 0 ? -1 : length, observed.captured,
-                    length > BodyCapture.MAX_BODY || length < 0 && observed.captured == BodyCapture.MAX_BODY,
-                    observed.encoding, observed.text, observed.skipped);
-        }
+    /**
+     * Records the end of the call (status, headers) and returns the response the application gets:
+     * one whose body source copies the bytes as the application reads them ({@link OkHttpTee}), so
+     * nothing is read ahead of it (a streaming or slow body must reach the application as it comes).
+     * The body is recorded when the application has read it to the end or closed it. When the body
+     * cannot be wrapped, the original response is returned and the body is left out.
+     */
+    public static Object finish(State state, Object response, Throwable error) {
+        if (state == null) return response;
         List<String[]> headers = new ArrayList<String[]>();
         Object source = ClientReflection.call(response, "headers");
         Integer size = ClientReflection.integer(ClientReflection.call(source, "size"));
         if (size != null) for (int i = 0; i < size; i++)
             headers.add(new String[] { ClientReflection.text(ClientReflection.call(source, "name", i)),
                     ClientReflection.text(ClientReflection.call(source, "value", i)) });
+        Object responseBody = ClientReflection.call(response, "body");
+        Object result = response;
+        Body unsupported = null;
+        if (responseBody != null) {
+            String contentType = ClientReflection.text(ClientReflection.call(responseBody, "contentType"));
+            String encoding = ClientReflection.text(ClientReflection.call(response, "header", "Content-Encoding"));
+            Object teed = OkHttpTee.wrap(response, responseBody, state.id, contentType, encoding);
+            if (teed != null) result = teed;
+            else unsupported = Body.unsupported(contentType, ClientReflection.length(ClientReflection.call(responseBody, "contentLength")));
+        }
         Recorder.end(state.id, ClientReflection.integer(ClientReflection.call(response, "code")),
-                error == null ? null : error.toString(), headers, state.requestBody, body, null);
+                error == null ? null : error.toString(), headers, state.requestBody, unsupported, null);
+        return result;
     }
 
     public static Object wrapCallback(final Object original, final State state, ClassLoader loader) throws ClassNotFoundException {
         Class<?> callbackType = Class.forName("okhttp3.Callback", false, loader);
         return Proxy.newProxyInstance(callbackType.getClassLoader(), new Class<?>[] { callbackType }, new InvocationHandler() {
             public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                // The end is recorded before the application's callback runs, which gets the
+                // response whose body is copied as it reads it.
+                if (method.getName().equals("onResponse") && args != null && args.length == 2) {
+                    Object wrapped = args[1];
+                    try { wrapped = finish(state, args[1], null); } catch (Throwable ignored) { }
+                    args = new Object[] { args[0], wrapped == null ? args[1] : wrapped };
+                } else if (method.getName().equals("onFailure") && args != null && args.length == 2) {
+                    try { finish(state, null, (Throwable) args[1]); } catch (Throwable ignored) { }
+                }
                 try { return method.invoke(original, args); }
                 catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
-                finally {
-                    if (method.getName().equals("onResponse")) finish(state, args[1], null);
-                    else if (method.getName().equals("onFailure")) finish(state, null, (Throwable) args[1]);
-                }
             }
         });
     }
@@ -96,8 +105,11 @@ public final class OkHttpInstrumenter implements Instrumenter {
         @Advice.OnMethodEnter(suppress = Throwable.class)
         static State enter(@Advice.This Object call) { return begin(call); }
         @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-        static void exit(@Advice.Enter State state, @Advice.Return Object response, @Advice.Thrown Throwable error) {
-            finish(state, response, error);
+        static void exit(@Advice.Enter State state,
+                @Advice.Return(readOnly = false, typing = Assigner.Typing.DYNAMIC) Object response,
+                @Advice.Thrown Throwable error) {
+            Object result = finish(state, response, error);
+            if (error == null && result != null) response = result;
         }
     }
     public static final class Async {

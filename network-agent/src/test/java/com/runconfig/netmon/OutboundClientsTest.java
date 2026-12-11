@@ -155,6 +155,74 @@ final class OutboundClientsTest {
         assertTrue(harness.history().toString().contains("\"client\":\"okhttp\""), events.toString());
     }
 
+    /**
+     * Review of l0ng-ai/openidea-plugins#657: the agent must not read an OkHttp response body ahead of
+     * the application. A server sends the headers and one SSE event, then keeps the stream open until
+     * the test releases it: execute() and the first event must be available before the stream ends,
+     * and the body is still recorded once the application has read it to the end.
+     */
+    @Test void okHttpStreamingResponseIsNotReadAhead() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        ServerSocket server = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress());
+        Thread serving = new Thread(() -> {
+            try (java.net.Socket socket = server.accept()) {
+                java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                String line;
+                while ((line = in.readLine()) != null && !line.isEmpty()) { }
+                java.io.OutputStream out = socket.getOutputStream();
+                String first = "data: hello\n\n";
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        + Integer.toHexString(first.length()) + "\r\n" + first + "\r\n").getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                release.await(10, TimeUnit.SECONDS);
+                String last = "data: bye\n\n";
+                out.write((Integer.toHexString(last.length()) + "\r\n" + last + "\r\n0\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            } catch (Exception ignored) {
+            } finally {
+                try { server.close(); } catch (java.io.IOException ignored) { }
+            }
+        });
+        serving.start();
+        String url = "http://127.0.0.1:" + server.getLocalPort() + "/events";
+        OkHttpClient client = new OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build();
+        long t0 = System.nanoTime();
+        try (okhttp3.Response response = client.newCall(new Request.Builder().url(url).build()).execute()) {
+            long executeMs = (System.nanoTime() - t0) / 1_000_000;
+            assertTrue(executeMs < 1500, "execute() waited for the stream: " + executeMs + " ms");
+            okio.BufferedSource source = response.body().source();
+            assertEquals("data: hello", source.readUtf8LineStrict());
+            long firstEventMs = (System.nanoTime() - t0) / 1_000_000;
+            assertTrue(firstEventMs < 1500, "the first event waited for the stream: " + firstEventMs + " ms");
+            assertEquals(1, release.getCount(), "the stream is still open");
+            // Status and headers are recorded right away; the body only once it is read.
+            String end = nextEnd(url);
+            assertTrue(end.contains("\"status\":200"), end);
+            release.countDown();
+            assertEquals("", source.readUtf8LineStrict());
+            assertEquals("data: bye", source.readUtf8LineStrict());
+            source.readUtf8();
+        }
+        serving.join(5000);
+        String id = startsFor(url).get(0).split("\"x\":\"")[1].split("\"")[0];
+        List<String> bodies = harness.awaitLines(line -> line.contains("\"type\":\"body\"") && line.contains("\"x\":\"" + id + "\""), 5000);
+        String body = bodies.stream().filter(line -> line.contains("\"x\":\"" + id + "\"")).findFirst().orElseThrow(AssertionError::new);
+        assertTrue(body.contains("\"which\":\"response\"") && body.contains("data: hello\\n\\ndata: bye"), body);
+    }
+
+    /** The body an application reads in full is recorded as before (after the end event). */
+    @Test void okHttpRecordsTheBodyTheApplicationReads() throws Exception {
+        String url = harness.serve(200, 0, "{\"teed\":true}".getBytes(StandardCharsets.UTF_8));
+        try (okhttp3.Response response = new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute()) {
+            assertEquals("{\"teed\":true}", response.body().string());
+        }
+        nextEnd(url);
+        String id = startsFor(url).get(0).split("\"x\":\"")[1].split("\"")[0];
+        String body = harness.awaitLines(line -> line.contains("\"type\":\"body\"") && line.contains("\"x\":\"" + id + "\""), 5000)
+                .stream().filter(line -> line.contains("\"x\":\"" + id + "\"")).findFirst().orElseThrow(AssertionError::new);
+        assertTrue(body.contains("\"text\":\"{\\\"teed\\\":true}\""), body);
+    }
+
     @Test void urlConnectionReportsReadTimeout() throws Exception {
         String url = harness.serve(200, 2000, "late".getBytes(StandardCharsets.UTF_8));
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
